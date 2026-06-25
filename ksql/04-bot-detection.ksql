@@ -1,0 +1,11 @@
+CREATE TABLE suspicious_activity AS
+SELECT
+    player_id,
+    LATEST_BY_OFFSET(username) AS username,
+    COUNT(*) AS kill_count
+FROM enriched_match_events
+WINDOW HOPPING (SIZE 5 MINUTES, ADVANCE BY 1 MINUTE)
+WHERE event_type = 'KILL'
+GROUP BY player_id
+HAVING COUNT(*) > 100
+EMIT CHANGES;

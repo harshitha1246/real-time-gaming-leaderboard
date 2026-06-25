@@ -1,0 +1,15 @@
+CREATE STREAM enriched_match_events WITH (KAFKA_TOPIC='enriched_match_events', VALUE_FORMAT='JSON') AS
+SELECT
+    m.player_id AS player_id,
+    p.username AS username,
+    p.rank_tier AS rank_tier,
+    p.country AS country,
+    m.match_id AS match_id,
+    m.event_type AS event_type,
+    m.score_delta AS score_delta,
+    m.region AS region,
+    m.event_timestamp AS event_timestamp
+FROM match_events_stream m
+LEFT JOIN player_profiles_table p
+    ON m.player_id = p.player_id
+EMIT CHANGES;

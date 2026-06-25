@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Real-Time Gaming Leaderboard</title>
+    <style>
+      :root {
+        --bg: #08111f;
+        --panel: rgba(10, 18, 34, 0.84);
+        --panel-strong: rgba(17, 28, 51, 0.96);
+        --text: #eaf2ff;
+        --muted: #9db1d1;
+        --accent: #4ade80;
+        --accent-2: #60a5fa;
+        --danger: #fb7185;
+        --line: rgba(148, 163, 184, 0.18);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: var(--text);
+        background:
+          radial-gradient(circle at top left, rgba(96, 165, 250, 0.25), transparent 35%),
+          radial-gradient(circle at top right, rgba(74, 222, 128, 0.16), transparent 30%),
+          linear-gradient(180deg, #08111f 0%, #060b14 100%);
+        font-family: Inter, system-ui, sans-serif;
+      }
+      .shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 32px 20px 48px;
+      }
+      header {
+        display: flex;
+        gap: 18px;
+        justify-content: space-between;
+        align-items: end;
+        margin-bottom: 24px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(2rem, 4vw, 3.5rem);
+        letter-spacing: -0.04em;
+      }
+      .lede { margin: 8px 0 0; color: var(--muted); max-width: 60ch; }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.4fr 0.9fr;
+        gap: 20px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        backdrop-filter: blur(12px);
+        box-shadow: 0 16px 50px rgba(0, 0, 0, 0.35);
+      }
+      .card h2 { margin: 0 0 14px; font-size: 1.1rem; }
+      .card-body { padding: 20px; }
+      .banner {
+        display: none;
+        margin-bottom: 18px;
+        padding: 14px 16px;
+        border-radius: 16px;
+        background: linear-gradient(90deg, rgba(251, 113, 133, 0.2), rgba(251, 113, 133, 0.05));
+        border: 1px solid rgba(251, 113, 133, 0.4);
+        color: #fecdd3;
+      }
+      .banner.show { display: block; animation: pulse 1.2s ease-in-out infinite alternate; }
+      @keyframes pulse { from { transform: translateY(0); } to { transform: translateY(-2px); } }
+      .toolbar {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      input, button {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--panel-strong);
+        color: var(--text);
+        padding: 12px 14px;
+        font: inherit;
+      }
+      input { flex: 1; }
+      button { cursor: pointer; background: linear-gradient(135deg, #2563eb, #0ea5e9); border: none; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+      th { color: var(--muted); font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.08em; }
+      tr.flash { background: rgba(74, 222, 128, 0.14); transition: background 0.8s ease; }
+      .meta { color: var(--muted); font-size: 0.95rem; }
+      .score { font-variant-numeric: tabular-nums; }
+      .stack { display: grid; gap: 20px; }
+      @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } header { align-items: start; flex-direction: column; } }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <div>
+          <h1>Real-Time Gaming Leaderboard</h1>
+          <p class="lede">Live scores, player lookup, and bot detection driven by Kafka, ksqlDB, and a small dashboard API.</p>
+        </div>
+        <div class="meta">Pull queries for lookups. Push queries for live updates.</div>
+      </header>
+
+      <div id="alertBanner" class="banner"></div>
+
+      <div class="grid">
+        <section class="card">
+          <div class="card-body">
+            <h2>Top Players</h2>
+            <table>
+              <thead>
+                <tr><th>Rank</th><th>Player</th><th>Score</th><th>Tier</th></tr>
+              </thead>
+              <tbody id="leaderboardBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="stack">
+          <section class="card">
+            <div class="card-body">
+              <h2>Player Lookup</h2>
+              <div class="toolbar">
+                <input id="playerIdInput" placeholder="Enter player_id" />
+                <button id="lookupButton">Lookup</button>
+              </div>
+              <div id="lookupResult" class="meta">Results will appear here.</div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-body">
+              <h2>System Notes</h2>
+              <p class="meta">Open /player/:playerId/score for a point lookup, /ws/leaderboard for live ranks, and /ws/bot-alerts for suspicious activity alerts.</p>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const leaderboardBody = document.getElementById('leaderboardBody');
+      const playerIdInput = document.getElementById('playerIdInput');
+      const lookupButton = document.getElementById('lookupButton');
+      const lookupResult = document.getElementById('lookupResult');
+      const alertBanner = document.getElementById('alertBanner');
+      const currentRows = new Map();
+
+      function renderLeaderboard(rows) {
+        const sorted = rows.sort((a, b) => b.total_score - a.total_score).slice(0, 10);
+        const nextIds = new Set(sorted.map((row) => row.player_id));
+        leaderboardBody.innerHTML = '';
+
+        sorted.forEach((row, index) => {
+          const previous = currentRows.get(row.player_id);
+          const tr = document.createElement('tr');
+          if (previous && row.total_score > previous.total_score) {
+            tr.classList.add('flash');
+            setTimeout(() => tr.classList.remove('flash'), 900);
+          }
+          tr.innerHTML = `<td>${index + 1}</td><td>${row.username || row.player_id}</td><td class="score">${row.total_score ?? 0}</td><td>${row.rank_tier || '-'}</td>`;
+          leaderboardBody.appendChild(tr);
+          currentRows.set(row.player_id, row);
+        });
+
+        for (const key of Array.from(currentRows.keys())) {
+          if (!nextIds.has(key)) {
+            currentRows.delete(key);
+          }
+        }
+      }
+
+      async function lookupPlayer() {
+        const playerId = playerIdInput.value.trim();
+        if (!playerId) {
+          lookupResult.textContent = 'Enter a player_id first.';
+          return;
+        }
+        lookupResult.textContent = 'Fetching...';
+        const response = await fetch(`/player/${encodeURIComponent(playerId)}/score`);
+        if (!response.ok) {
+          lookupResult.textContent = 'Player not found or service unavailable.';
+          return;
+        }
+        const data = await response.json();
+        lookupResult.textContent = `${data.playerId} | ${data.username} | total score: ${data.total_score}`;
+      }
+
+      lookupButton.addEventListener('click', lookupPlayer);
+      playerIdInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') lookupPlayer();
+      });
+
+      const leaderboardSocket = new WebSocket(`ws://${location.host}/ws/leaderboard`);
+      const cachedLeaderboard = [];
+      leaderboardSocket.addEventListener('message', (event) => {
+        const payload = JSON.parse(event.data);
+        const existing = cachedLeaderboard.findIndex((row) => row.player_id === payload.player_id);
+        if (existing >= 0) {
+          cachedLeaderboard[existing] = { ...cachedLeaderboard[existing], ...payload };
+        } else {
+          cachedLeaderboard.push(payload);
+        }
+        renderLeaderboard(cachedLeaderboard);
+      });
+
+      const alertSocket = new WebSocket(`ws://${location.host}/ws/bot-alerts`);
+      alertSocket.addEventListener('message', (event) => {
+        const payload = JSON.parse(event.data);
+        alertBanner.textContent = `Suspicious activity detected for player: ${payload.player_id}!`;
+        alertBanner.classList.add('show');
+      });
+    </script>
+  </body>
+</html>

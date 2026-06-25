@@ -1,0 +1,22 @@
+CREATE STREAM match_events_stream (
+    player_id VARCHAR KEY,
+    match_id VARCHAR,
+    event_type VARCHAR,
+    score_delta INT,
+    region VARCHAR,
+    event_timestamp BIGINT
+) WITH (
+    KAFKA_TOPIC='match-events',
+    VALUE_FORMAT='JSON',
+    TIMESTAMP='event_timestamp'
+);
+
+CREATE TABLE player_profiles_table (
+    player_id VARCHAR PRIMARY KEY,
+    username VARCHAR,
+    rank_tier VARCHAR,
+    country VARCHAR
+) WITH (
+    KAFKA_TOPIC='player-profiles',
+    VALUE_FORMAT='JSON'
+);

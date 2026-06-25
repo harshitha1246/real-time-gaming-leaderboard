@@ -1,0 +1,13 @@
+CREATE TABLE leaderboard AS
+SELECT
+    player_id,
+    LATEST_BY_OFFSET(username) AS username,
+    LATEST_BY_OFFSET(rank_tier) AS rank_tier,
+    LATEST_BY_OFFSET(country) AS country,
+    LATEST_BY_OFFSET(region) AS region,
+    SUM(score_delta) AS total_score,
+    COUNT(*) AS event_count,
+    LATEST_BY_OFFSET(event_timestamp) AS last_event_timestamp
+FROM enriched_match_events
+GROUP BY player_id
+EMIT CHANGES;
